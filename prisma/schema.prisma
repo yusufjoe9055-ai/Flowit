@@ -1,0 +1,278 @@
+// Prisma Schema for Micro-Workflow Optimizer
+// Compatible with Auth.js (NextAuth v5) and Supabase PostgreSQL
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============================================
+// AUTH.JS MODELS (Required for NextAuth)
+// ============================================
+
+model User {
+  id                  String    @id @default(cuid())
+  name                String?
+  email               String    @unique
+  emailVerified       DateTime?
+  image               String?
+  password            String?   // For credentials provider
+  
+  // Subscription fields
+  subscriptionStatus  SubscriptionStatus @default(FREE)
+  stripeCustomerId    String?   @unique
+  subscriptionEndsAt  DateTime?
+  
+  // Timestamps
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  
+  // Relations
+  accounts            Account[]
+  sessions            Session[]
+  workflows           Workflow[]
+  executionLogs       ExecutionLog[]
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ============================================
+// WORKFLOW MODELS
+// ============================================
+
+model Workflow {
+  id          String   @id @default(cuid())
+  userId      String
+  
+  // Workflow metadata
+  name        String
+  description String?
+  icon        String?  @default("workflow")
+  color       String?  @default("#6366f1")
+  
+  // React Flow data (stored as JSON)
+  nodes       Json     @default("[]")
+  edges       Json     @default("[]")
+  
+  // Status
+  isActive    Boolean  @default(false)
+  isTemplate  Boolean  @default(false)
+  
+  // Webhook trigger
+  webhookId   String   @unique @default(cuid())
+  webhookSecret String @default(cuid())
+  
+  // Stats
+  totalRuns   Int      @default(0)
+  successRuns Int      @default(0)
+  failedRuns  Int      @default(0)
+  lastRunAt   DateTime?
+  
+  // Timestamps
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  // Relations
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  executions  ExecutionLog[]
+
+  @@index([userId])
+  @@index([webhookId])
+}
+
+model ExecutionLog {
+  id          String          @id @default(cuid())
+  workflowId  String
+  userId      String
+  
+  // Execution status
+  status      ExecutionStatus @default(PENDING)
+  
+  // Input/Output data
+  input       Json?
+  output      Json?
+  nodeResults Json?           // Per-node execution results
+  error       String?         @db.Text
+  
+  // Timing
+  durationMs  Int?
+  startedAt   DateTime        @default(now())
+  completedAt DateTime?
+  
+  // Relations
+  workflow    Workflow        @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([workflowId])
+  @@index([userId])
+  @@index([status])
+  @@index([startedAt])
+}
+
+// ============================================
+// WORKFLOW TEMPLATES
+// ============================================
+
+model WorkflowTemplate {
+  id          String   @id @default(cuid())
+  
+  name        String
+  description String?
+  category    String   @default("general")
+  icon        String   @default("template")
+  
+  // Template data
+  nodes       Json     @default("[]")
+  edges       Json     @default("[]")
+  
+  // Usage stats
+  usageCount  Int      @default(0)
+  
+  // Timestamps
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([category])
+}
+
+// ============================================
+// AI SUGGESTIONS
+// ============================================
+
+model AISuggestion {
+  id          String            @id @default(cuid())
+  userId      String
+  
+  // Suggestion content
+  title       String
+  description String            @db.Text
+  type        SuggestionType
+  
+  // Suggested workflow changes (if applicable)
+  suggestedNodes Json?
+  suggestedEdges Json?
+  
+  // Metrics
+  estimatedTimeSaved Int?       // in minutes
+  confidenceScore    Float?
+  
+  // Status
+  status      SuggestionStatus  @default(PENDING)
+  
+  // Timestamps
+  createdAt   DateTime          @default(now())
+  appliedAt   DateTime?
+
+  @@index([userId])
+  @@index([status])
+}
+
+// ============================================
+// INTEGRATIONS
+// ============================================
+
+model Integration {
+  id          String          @id @default(cuid())
+  userId      String
+  
+  type        IntegrationType
+  name        String
+  
+  // OAuth tokens (encrypted in production)
+  accessToken  String?        @db.Text
+  refreshToken String?        @db.Text
+  expiresAt    DateTime?
+  
+  // Integration-specific config
+  config      Json?
+  
+  // Status
+  isActive    Boolean         @default(true)
+  lastSyncAt  DateTime?
+  
+  // Timestamps
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@unique([userId, type])
+  @@index([userId])
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum SubscriptionStatus {
+  FREE
+  PRO
+  CANCELLED
+}
+
+enum ExecutionStatus {
+  PENDING
+  RUNNING
+  SUCCESS
+  FAILED
+  CANCELLED
+}
+
+enum SuggestionType {
+  AUTOMATION
+  OPTIMIZATION
+  ERROR_FIX
+  NEW_WORKFLOW
+}
+
+enum SuggestionStatus {
+  PENDING
+  APPLIED
+  DISMISSED
+}
+
+enum IntegrationType {
+  GMAIL
+  SLACK
+  DISCORD
+  TRELLO
+  NOTION
+  GOOGLE_SHEETS
+  CUSTOM_API
+}

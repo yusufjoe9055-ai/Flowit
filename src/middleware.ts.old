@@ -1,0 +1,43 @@
+import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { auth } from "@/lib/auth";
+
+export default auth((req) => {
+    const isLoggedIn = !!req.auth;
+    const isAuthPage =
+        req.nextUrl.pathname.startsWith("/login") ||
+        req.nextUrl.pathname.startsWith("/register");
+    const isDashboard = req.nextUrl.pathname.startsWith("/dashboard") ||
+        req.nextUrl.pathname.startsWith("/workflows") ||
+        req.nextUrl.pathname.startsWith("/builder") ||
+        req.nextUrl.pathname.startsWith("/analytics") ||
+        req.nextUrl.pathname.startsWith("/settings");
+    const isApiRoute = req.nextUrl.pathname.startsWith("/api");
+    const isPublicRoute = req.nextUrl.pathname === "/" ||
+        req.nextUrl.pathname.startsWith("/api/webhooks");
+
+    // Allow public routes and API routes (API routes handle their own auth)
+    if (isPublicRoute || (isApiRoute && !req.nextUrl.pathname.startsWith("/api/auth"))) {
+        return NextResponse.next();
+    }
+
+    // Redirect logged-in users away from auth pages
+    if (isLoggedIn && isAuthPage) {
+        return NextResponse.redirect(new URL("/dashboard", req.url));
+    }
+
+    // Redirect non-logged-in users to login for protected routes
+    if (!isLoggedIn && isDashboard) {
+        const loginUrl = new URL("/login", req.url);
+        loginUrl.searchParams.set("callbackUrl", req.nextUrl.pathname);
+        return NextResponse.redirect(loginUrl);
+    }
+
+    return NextResponse.next();
+});
+
+export const config = {
+    matcher: [
+        "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    ],
+};
